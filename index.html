@@ -709,6 +709,12 @@ details.clin-fold .fold-body{padding:14px 15px 4px}
 .ev-bar-k i.flat{background:#C9C2D2}
 .ev-bar-k i.down{background:var(--danger)}
 
+
+/* ===== Director "View portal" banner ===== */
+#viewAsBar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;background:#FFF4D6;color:#5A3A00;border-bottom:1px solid #E8C770;padding:9px 18px;font-size:13.5px;line-height:1.35}
+#viewAsBar b{font-weight:700}
+#viewAsBar button{margin-left:auto;border:0;border-radius:9px;background:#5A3A00;color:#fff;font:inherit;font-size:13px;font-weight:600;padding:6px 16px;cursor:pointer}
+body.viewing-as .topbar{top:var(--vab-h,40px)}
 </style>
 </head>
 <body>
@@ -803,6 +809,81 @@ details.clin-fold .fold-body{padding:14px 15px 4px}
 const SUPABASE_URL = 'https://uaaowqwptfzjmngmluow.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_YFNFxqpBNwlqU5QYd8LdcA_euOkXzHt';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+/* =====================================================================
+   DIRECTOR "VIEW PORTAL"  (view-only)
+   ---------------------------------------------------------------------
+   The director can open a parent's, professional's, school's or
+   secretary's portal and see it as they do, without their password.
+   While viewing:
+   - every write is refused right here (database, functions, file
+     uploads, offline queue), so nothing is saved and nobody is notified;
+   - read-ticks (chat "seen", notifications) are left untouched;
+   - reads the portal normally leaves to database rules are narrowed to
+     what this person would see;
+   - the visit is recorded in portal_view_log (director-only).
+   ===================================================================== */
+let VIEW_AS=null;   // {profileId,name,role,email,logId,kidIds,instIds,clientIds,profId}
+let REAL_ME=null;   // the director's own identity while viewing
+const VIEW_ROLES=['secretary','professional','parent','institution'];
+const VIEW_ROLE_LABEL={secretary:'office staff',professional:'professional',parent:'parent',institution:'school'};
+const VIEW_ONLY_MSG="View only: nothing is saved while you're viewing someone else's portal.";
+const VIEW_READ_RPCS=['mnd_session_edit_open','mnd_can_log_session','mnd_prof_qualifies','mnd_program_metrics'];
+const _sbFrom=sb.from.bind(sb), _sbRpc=sb.rpc.bind(sb), _sbStorageFrom=sb.storage.from.bind(sb.storage);
+let _voToastAt=0;
+function viewOnlyNotice(){ const t=Date.now(); if(t-_voToastAt<2500) return; _voToastAt=t; try{ toast(VIEW_ONLY_MSG,true); }catch(e){} }
+// A stand-in for a refused write: any chained call returns itself, and
+// awaiting it gives {data:null,error} like a normal Supabase reply.
+function viewOnlyResult(){
+  viewOnlyNotice();
+  const res={data:null,error:{message:VIEW_ONLY_MSG,code:'VIEW_ONLY'},count:null,status:403,statusText:'View only'};
+  const p=new Proxy(function(){},{get(_,k){
+    if(k==='then') return (a,b)=>Promise.resolve(res).then(a,b);
+    if(k==='catch') return f=>Promise.resolve(res).catch(f);
+    if(k==='finally') return f=>Promise.resolve(res).finally(f);
+    if(typeof k==='symbol') return undefined;
+    return ()=>p;
+  }});
+  return p;
+}
+// Narrow reads the portal leaves to database rules (the director's rules
+// would otherwise show everyone's records).
+function viewScope(table,q){
+  const va=VIEW_AS; if(!va) return q;
+  const inOrNone=(col,ids)=> (ids&&ids.length) ? q.in(col,ids) : q.is('id',null);
+  if(va.role==='parent'){
+    if(table==='clients')  return inOrNone('id',va.kidIds);
+    if(table==='invoices') return inOrNone('client_id',va.kidIds);
+  } else if(va.role==='institution'){
+    if(table==='institutions') return inOrNone('id',va.instIds);
+    if(table==='clients')      return inOrNone('institution_id',va.instIds);
+    if(table==='invoices')     return inOrNone('institution_id',va.instIds);
+  } else if(va.role==='professional'){
+    if(table==='clients')          return inOrNone('id',va.clientIds);
+    if(table==='assignments')      return va.profId ? q.eq('professional_id',va.profId) : q.is('id',null);
+    if(table==='case_discussions') return q.eq('visibility','open');
+  }
+  return q;
+}
+sb.from=function(table){
+  const qb=_sbFrom(table);
+  if(!VIEW_AS) return qb;
+  ['insert','update','upsert','delete'].forEach(m=>{ qb[m]=()=>viewOnlyResult(); });
+  const sel=qb.select.bind(qb);
+  qb.select=(...a)=>viewScope(table,sel(...a));
+  return qb;
+};
+sb.rpc=function(fn,...a){
+  if(VIEW_AS && !VIEW_READ_RPCS.includes(fn)) return viewOnlyResult();
+  return _sbRpc(fn,...a);
+};
+sb.storage.from=function(bucket){
+  const b=_sbStorageFrom(bucket);
+  if(!VIEW_AS) return b;
+  ['upload','update','remove','move','copy','createSignedUploadUrl','uploadToSignedUrl'].forEach(m=>{ if(typeof b[m]==='function') b[m]=()=>viewOnlyResult(); });
+  return b;
+};
+function likeExact(s){ return String(s||'').trim().replace(/[\\%_]/g,'\\$&'); }
 
 /* =====================================================================
    OFFLINE CAPTURE + SYNC  (Stage 37)
@@ -908,6 +989,7 @@ const OFFLINE = (function(){
   // network. Resolves with {ok, queued}. ok=true means it reached Supabase now;
   // queued=true means it's safely on the device and will sync later.
   async function save(op, table, id, payload, dedupeKey){
+    if(VIEW_AS){ viewOnlyNotice(); return { ok:false, queued:false }; }
     const item={ op, table, id:id||null, payload, ts:Date.now(),
                  dedupe: dedupeKey?(table+'|'+(id||'new')+'|'+dedupeKey):null };
     // 1) durable local write — this is what makes it survive bad signal
@@ -927,6 +1009,7 @@ const OFFLINE = (function(){
   // Flush the whole queue oldest-first. Per-row last-write-wins.
   async function sync(){
     if(_syncing) return false;
+    if(VIEW_AS) return false;
     if(!navigator.onLine) return false;
     _syncing=true; notify('syncing'); updatePill();
     let allOk=true;
@@ -1353,7 +1436,7 @@ $('#loginForm').addEventListener('submit',async e=>{
   await boot();
 });
 
-$('#signout').addEventListener('click',async()=>{ await sb.auth.signOut(); location.reload(); });
+$('#signout').addEventListener('click',async()=>{ if(VIEW_AS&&VIEW_AS.logId){ try{ await _sbRpc('mnd_portal_view_end',{p_log_id:VIEW_AS.logId}); }catch(e){} } await sb.auth.signOut(); location.reload(); });
 
 async function boot(){
   const {data:{session}}=await sb.auth.getSession();
@@ -3793,7 +3876,7 @@ function homeProgramForm(c){
 const ROLE_OPTS=['director','secretary','professional','parent','institution'];
 async function renderAccess(v){
   if(!isDirector()){v.innerHTML=`<div class="coming"><h3>People & access</h3><p>Director only.</p></div>`;return;}
-  const {data,error}=await sb.from('profiles').select('id,full_name,email,role,routine_only').order('email');
+  const {data,error}=await sb.from('profiles').select('id,full_name,display_name,email,role,routine_only').order('email');
   if(error){v.innerHTML=`<div class="empty"><h4>Couldn't load people</h4><p>${escapeHtml(error.message)}</p></div>`;return;}
   v.innerHTML=`<div class="welcome"><h1>People &amp; access</h1><p>Everyone with a login. Set each person's role here — no need to touch the database. To add someone new, create their login in Supabase (Authentication → Add user), then set their role here.</p></div>
     <div class="rows" id="accRows"></div>`;
@@ -3808,6 +3891,7 @@ async function renderAccess(v){
           ${ROLE_OPTS.map(r=>`<option value="${r}" ${p.role===r?'selected':''}>${r}</option>`).join('')}
         </select>
       </div>
+      ${(p.id!==ME.id && VIEW_ROLES.includes(p.role))?`<div><button class="btn btn-ghost btn-sm vaBtn" type="button" style="width:auto">View portal</button> <span class="row-sub" style="margin-left:4px">See what they see. View only, and the visit is recorded.</span></div>`:''}
       <label class="ro-flag" style="display:${p.role==='secretary'?'flex':'none'};align-items:center;gap:9px;cursor:pointer;font-size:13.5px;color:var(--ink);padding-left:2px">
         <input type="checkbox" class="roChk" ${p.routine_only?'checked':''} style="width:auto;margin:0"/>
         <span>Routine work only — hide all finances from this secretary <span style="color:var(--muted)">(no fees, rates, invoices or pay anywhere)</span></span>
@@ -3816,6 +3900,7 @@ async function renderAccess(v){
     const sel=card.querySelector('.roleSel');
     const flagWrap=card.querySelector('.ro-flag');
     const chk=card.querySelector('.roChk');
+    const vaBtn=card.querySelector('.vaBtn'); if(vaBtn) vaBtn.onclick=()=>startViewAs(p);
     sel.addEventListener('change',async()=>{
       const newRole=sel.value||null;
       if(p.id===ME.id){ sel.value=p.role||''; toast('You cannot change your own role here.',true); return; }
@@ -3836,6 +3921,87 @@ async function renderAccess(v){
     });
     rows.appendChild(card);
   });
+}
+
+/* ===================== DIRECTOR "VIEW PORTAL" ===================== */
+async function startViewAs(p){
+  if(VIEW_AS || !isDirector()) return;
+  if(!p || p.id===ME.id || !VIEW_ROLES.includes(p.role)){ toast('This login has no portal to view.',true); return; }
+  const who=(p.display_name||p.full_name||'').trim() || deriveName(p.email);
+  if(!confirm(`Open ${who}'s portal (${VIEW_ROLE_LABEL[p.role]})?\n\nView only: nothing you do there is saved, and they are not told.\nThis visit is recorded under Data & audit > Portal views.`)) return;
+  toast('Opening portal…');
+  // Record the visit first: no record, no visit.
+  const {data:logId,error:logErr}=await _sbRpc('mnd_portal_view_start',{p_profile_id:p.id});
+  if(logErr){
+    const missing=/mnd_portal_view_start|schema cache|does not exist|Could not find/i.test(logErr.message||'');
+    toast(missing?'The portal view log is not set up yet. Run the view log script in Supabase first.':logErr.message,true);
+    return;
+  }
+  const email=String(p.email||'').trim();
+  const va={profileId:p.id,name:who,role:p.role,email,logId,kidIds:[],instIds:[],clientIds:[],profId:null};
+  try{
+    if(p.role==='parent' && email){
+      const {data}=await _sbFrom('clients').select('id').ilike('parent_email',likeExact(email));
+      va.kidIds=(data||[]).map(r=>r.id);
+    }
+    if(p.role==='institution' && email){
+      const {data}=await _sbFrom('institutions').select('id').ilike('email',likeExact(email));
+      va.instIds=(data||[]).map(r=>r.id);
+    }
+    if(p.role==='professional'){
+      const {data:pr}=await _sbFrom('professionals').select('id').eq('profile_id',p.id).maybeSingle();
+      va.profId=pr?pr.id:null;
+      if(va.profId){
+        const {data:asg}=await _sbFrom('assignments').select('client_id').eq('professional_id',va.profId);
+        va.clientIds=[...new Set((asg||[]).map(a=>a.client_id).filter(Boolean))];
+      }
+    }
+  }catch(e){}
+  REAL_ME={me:{...ME}, profId:MY_PROF_ID};
+  ME={id:p.id,name:who,email,role:p.role,routineOnly:!!p.routine_only};
+  MY_PROF_ID=va.profId;
+  VIEW_AS=va;
+  resetViewSelections();
+  applyIdentityToShell(isStaff()?'dashboard':'role_home');
+}
+async function exitViewAs(){
+  if(!VIEW_AS) return;
+  const logId=VIEW_AS.logId;
+  VIEW_AS=null;
+  if(REAL_ME){ ME=REAL_ME.me; MY_PROF_ID=REAL_ME.profId; REAL_ME=null; }
+  resetViewSelections();
+  try{ if(logId) await _sbRpc('mnd_portal_view_end',{p_log_id:logId}); }catch(e){}
+  applyIdentityToShell('access');
+}
+function resetViewSelections(){
+  SELECTED_PERSON=null; SELECTED_REPORT=null; SELECTED_DISCUSSION=null;
+  SELECTED_CHILD=null; SELECTED_INST=null; INST_SECTION=null;
+  try{ SELECTED_ASSESSMENT=null; SELECTED_APROTO=null; SELECTED_EVAL=null; }catch(e){}
+}
+function paintViewAsBar(){
+  let bar=document.getElementById('viewAsBar');
+  if(!VIEW_AS){ if(bar) bar.remove(); document.body.classList.remove('viewing-as'); return; }
+  if(!bar){
+    bar=document.createElement('div'); bar.id='viewAsBar';
+    const main=document.querySelector('.main'); main.insertBefore(bar,main.firstChild);
+  }
+  bar.innerHTML=`<span>Viewing <b>${escapeHtml(VIEW_AS.name)}</b>'s portal (${escapeHtml(VIEW_ROLE_LABEL[VIEW_AS.role]||VIEW_AS.role)}). View only: nothing is saved.</span><button type="button" id="viewAsExit">Exit</button>`;
+  bar.querySelector('#viewAsExit').onclick=()=>exitViewAs();
+  document.body.classList.add('viewing-as');
+  document.body.style.setProperty('--vab-h',bar.offsetHeight+'px');
+}
+function applyIdentityToShell(landing){
+  document.body.classList.remove('role-director','role-secretary','role-professional','role-parent','role-institution');
+  if(ME.role) document.body.classList.add('role-'+ME.role);
+  $('#whoName').textContent=displayName();
+  $('#whoRole').textContent=ME.role||'no access yet';
+  $('#avatar').textContent=initials(displayName());
+  paintViewAsBar();
+  buildNav();
+  NAV_HISTORY=[]; NAV_BACK=false; currentView='__init__';
+  go(landing);
+  NAV_HISTORY=[];
+  try{ window.scrollTo(0,0); }catch(e){}
 }
 
 /* ===================== PARENT PORTAL ===================== */
@@ -7756,6 +7922,7 @@ function scheduleForm(c,period){
 /* ---------- CARE TEAM CHAT ---------- */
 /* ---------- NOTIFICATIONS (unread care-team chat) ---------- */
 async function markChatSeen(clientId){
+  if(VIEW_AS) return;
   try{ await sb.from('chat_last_seen').upsert({user_id:ME.id,client_id:clientId,last_seen:new Date().toISOString()},{onConflict:'user_id,client_id'}); }catch(e){}
 }
 // Returns {clientId: unreadCount} for a set of children, for the current user.
@@ -8230,7 +8397,7 @@ async function renderNotifications(v){
       ${n.link_view?`<div style="font-size:12.5px;color:var(--accent);font-weight:600">Open →</div>`:''}
     </div>`);
     card.onclick=async()=>{
-      if(!n.is_read){ await sb.from('notifications').update({is_read:true}).eq('id',n.id); updateBadges(); }
+      if(!n.is_read && !VIEW_AS){ await sb.from('notifications').update({is_read:true}).eq('id',n.id); updateBadges(); }
       if(n.link_view && TITLES[n.link_view]!==undefined) go(n.link_view);
       else if(!n.is_read) renderNotifications($('#view'));
     };
@@ -12514,14 +12681,55 @@ async function renderDataSafety(v){
     <div class="ds-tabs">
       <button class="ds-tab ${DS_TAB==='backup'?'on':''}" data-t="backup">Backup</button>
       <button class="ds-tab ${DS_TAB==='audit'?'on':''}" data-t="audit">Audit trail</button>
+      ${isDirector()?`<button class="ds-tab ${DS_TAB==='views'?'on':''}" data-t="views">Portal views</button>`:''}
     </div>
     <div id="dsBody"><div class="loading"><div class="spin"></div> Loading…</div></div>`;
   v.querySelectorAll('.ds-tab').forEach(b=>b.onclick=()=>{
     DS_TAB=b.dataset.t;
     v.querySelectorAll('.ds-tab').forEach(x=>x.classList.toggle('on',x.dataset.t===DS_TAB));
-    (DS_TAB==='backup'?renderBackupTab:renderAuditTab)($('#dsBody'));
+    dsTabRenderer()($('#dsBody'));
   });
-  (DS_TAB==='backup'?renderBackupTab:renderAuditTab)($('#dsBody'));
+  dsTabRenderer()($('#dsBody'));
+}
+
+function dsTabRenderer(){
+  if(DS_TAB==='views' && isDirector()) return renderPortalViewsTab;
+  return DS_TAB==='audit'?renderAuditTab:renderBackupTab;
+}
+
+/* ---------------------------------------------------------------------
+   TAB: Portal views  (when the director opened someone's portal)
+--------------------------------------------------------------------- */
+async function renderPortalViewsTab(wrap){
+  if(!isDirector()){ wrap.innerHTML='<div class="empty" style="padding:26px"><h4>Director only</h4></div>'; return; }
+  wrap.innerHTML='<div class="loading"><div class="spin"></div> Loading…</div>';
+  const {data:logs,error}=await sb.from('portal_view_log').select('*').order('started_at',{ascending:false}).limit(200);
+  if(error){
+    wrap.innerHTML=`<div class="ds-warn danger"><div class="ds-warn-t">Cannot read the portal view log.</div>
+      <div class="ds-warn-b">${escapeHtml(error.message)}<br><br>If this says the table does not exist, the portal view log script has not been run in Supabase yet.</div></div>`;
+    return;
+  }
+  const fmt=d=>new Date(d).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  const dur=(a,b)=>{ if(!b) return 'end not recorded'; const m=Math.max(0,Math.round((new Date(b)-new Date(a))/60000)); return m<1?'under a minute':(m+' min'); };
+  wrap.innerHTML=`
+    <div class="row-card" style="cursor:default;flex-direction:column;align-items:stretch;gap:8px">
+      <div class="row-sub" style="white-space:normal">
+        Each time a director opened someone's portal with <strong>View portal</strong>. Views are read-only, and the people viewed are not told.
+        Only directors can see this list, and it cannot be edited or deleted from the portal.
+      </div>
+    </div>
+    <div class="rows" id="pvRows" style="margin-top:12px"></div>`;
+  const rows=$('#pvRows');
+  if(!logs||!logs.length){ rows.innerHTML='<div class="empty" style="padding:24px"><h4>No portal views yet</h4><p>Visits made with View portal on People &amp; access will appear here.</p></div>'; return; }
+  logs.forEach(l=>{
+    rows.appendChild(el(`<div class="au-row">
+      <div class="au-head" style="cursor:default">
+        <span class="au-tbl">${escapeHtml(l.viewed_name||'—')}${l.viewed_role?' ('+escapeHtml(VIEW_ROLE_LABEL[l.viewed_role]||l.viewed_role)+')':''}</span>
+        <span class="au-who">by ${escapeHtml(l.director_name||'director')}</span>
+        <span class="au-when">${fmt(l.started_at)} · ${dur(l.started_at,l.ended_at)}</span>
+      </div>
+    </div>`));
+  });
 }
 
 /* ---------------------------------------------------------------------
