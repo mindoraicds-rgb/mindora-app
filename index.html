@@ -99,6 +99,12 @@ a{color:var(--purple)}
 .msg.err{background:#FBEAEC;color:var(--danger)}
 .msg.ok{background:#E7F3EE;color:var(--ok)}
 .login-foot{margin-top:18px;text-align:center;font-size:12px;color:var(--muted)}
+/* Forgot / reset password */
+.login-link{background:none;border:0;padding:0;font:inherit;font-size:13px;font-weight:600;color:var(--violet);cursor:pointer}
+.login-link:hover{text-decoration:underline}
+.login-aside{display:flex;justify-content:flex-end;margin:-4px 0 16px}
+.login-back{margin-top:14px;text-align:center}
+.login-hint{font-size:12.5px;color:var(--muted);margin:-6px 0 14px}
 
 /* ---------- APP SHELL ---------- */
 #app{display:none;min-height:100%}
@@ -731,8 +737,8 @@ details.clin-fold .fold-body{padding:14px 15px 4px}
         <div class="brand-sub">Home · Hope · Harmony</div>
       </div>
     </div>
-    <h1>Welcome back</h1>
-    <p class="lead">Sign in to the Mindora operations workspace.</p>
+    <h1 id="loginTitle">Welcome back</h1>
+    <p class="lead" id="loginLead">Sign in to the Mindora operations workspace.</p>
     <div id="loginMsg" class="msg"></div>
     <form id="loginForm">
       <div class="field">
@@ -743,7 +749,28 @@ details.clin-fold .fold-body{padding:14px 15px 4px}
         <label for="password">Password</label>
         <input id="password" type="password" autocomplete="current-password" placeholder="••••••••" required/>
       </div>
+      <div class="login-aside"><button type="button" class="login-link" id="forgotLink">Forgot password?</button></div>
       <button class="btn btn-primary" id="loginBtn" type="submit">Sign in</button>
+    </form>
+    <form id="forgotForm" class="hidden">
+      <div class="field">
+        <label for="forgotEmail">Email</label>
+        <input id="forgotEmail" type="email" autocomplete="username" placeholder="you@mindoraicds.com" required/>
+      </div>
+      <button class="btn btn-primary" id="forgotBtn" type="submit">Send reset link</button>
+      <div class="login-back"><button type="button" class="login-link" id="backToSignIn">Back to sign in</button></div>
+    </form>
+    <form id="resetForm" class="hidden">
+      <div class="field">
+        <label for="newPassword">New password</label>
+        <input id="newPassword" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required/>
+      </div>
+      <div class="field">
+        <label for="newPassword2">Type it again</label>
+        <input id="newPassword2" type="password" autocomplete="new-password" minlength="8" placeholder="Same password again" required/>
+      </div>
+      <button class="btn btn-primary" id="resetBtn" type="submit">Save new password</button>
+      <div class="login-back"><button type="button" class="login-link" id="resetCancel">Back to sign in</button></div>
     </form>
     <div class="login-foot">Mindora Inclusive Child Development Services</div>
   </div>
@@ -802,6 +829,8 @@ details.clin-fold .fold-body{padding:14px 15px 4px}
 /* ===================== CONFIG ===================== */
 const SUPABASE_URL = 'https://uaaowqwptfzjmngmluow.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_YFNFxqpBNwlqU5QYd8LdcA_euOkXzHt';
+/* Remember what the address said before Supabase reads the reset link out of it */
+const AUTH_RETURN={hash:location.hash, search:location.search};
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 /* =====================================================================
@@ -1354,6 +1383,68 @@ $('#loginForm').addEventListener('submit',async e=>{
 });
 
 $('#signout').addEventListener('click',async()=>{ await sb.auth.signOut(); location.reload(); });
+
+/* ---- Forgot password / set a new password ---- */
+function showAuthPanel(which,note,isErr){
+  const msg=$('#loginMsg');
+  $('#loginForm').classList.toggle('hidden',which!=='signin');
+  $('#forgotForm').classList.toggle('hidden',which!=='forgot');
+  $('#resetForm').classList.toggle('hidden',which!=='reset');
+  const T={signin:['Welcome back','Sign in to the Mindora operations workspace.'],
+           forgot:['Reset your password',"Type the email you sign in with. We'll email you a link to set a new password."],
+           reset:['Set a new password','Choose a new password for your Mindora login.']}[which];
+  $('#loginTitle').textContent=T[0]; $('#loginLead').textContent=T[1];
+  if(note){ msg.textContent=note; msg.className='msg show '+(isErr?'err':'ok'); } else { msg.className='msg'; msg.textContent=''; }
+}
+function clearResetAddress(){ try{ history.replaceState(null,'',location.pathname); }catch(e){} }
+$('#forgotLink').addEventListener('click',()=>{ $('#forgotEmail').value=$('#email').value.trim(); showAuthPanel('forgot'); $('#forgotEmail').focus(); });
+$('#backToSignIn').addEventListener('click',()=>showAuthPanel('signin'));
+$('#resetCancel').addEventListener('click',async()=>{ await sb.auth.signOut(); clearResetAddress(); showAuthPanel('signin'); });
+$('#forgotForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const btn=$('#forgotBtn');
+  const email=$('#forgotEmail').value.trim();
+  btn.disabled=true; btn.textContent='Sending…';
+  const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname+'?reset=1'});
+  btn.disabled=false; btn.textContent='Send reset link';
+  if(error){
+    const m=/rate|seconds|too many/i.test(error.message)?'Please wait a minute, then try again.':error.message;
+    showAuthPanel('forgot',m,true); return;
+  }
+  showAuthPanel('forgot','If '+email+' has a Mindora login, a reset link is on its way. Check the inbox and the spam folder.',false);
+});
+$('#resetForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const p1=$('#newPassword').value, p2=$('#newPassword2').value;
+  if(p1.length<8){ showAuthPanel('reset','Please use at least 8 characters.',true); return; }
+  if(p1!==p2){ showAuthPanel('reset','The two passwords are not the same. Try again.',true); return; }
+  const btn=$('#resetBtn'); btn.disabled=true; btn.textContent='Saving…';
+  const {error}=await sb.auth.updateUser({password:p1});
+  btn.disabled=false; btn.textContent='Save new password';
+  if(error){
+    const m=/session|expired|jwt/i.test(error.message)?'This reset link has expired. Ask for a new one.':error.message;
+    showAuthPanel('reset',m,true); return;
+  }
+  $('#newPassword').value=''; $('#newPassword2').value='';
+  clearResetAddress();
+  toast('Your new password is saved.');
+  await boot();
+});
+// Coming back from the emailed reset link?
+async function handleResetReturn(){
+  const q=new URLSearchParams(AUTH_RETURN.search);
+  const h=new URLSearchParams(AUTH_RETURN.hash.replace(/^#/,''));
+  if(q.get('reset')!=='1' && h.get('type')!=='recovery') return false;
+  const {data:{session}}=await sb.auth.getSession();
+  $('#login').classList.remove('hidden'); $('#app').style.display='none';
+  if(!session){
+    clearResetAddress();
+    showAuthPanel('forgot','This reset link has expired or was already used. Ask for a new one below.',true);
+    return true;
+  }
+  showAuthPanel('reset'); $('#newPassword').focus();
+  return true;
+}
 
 async function boot(){
   const {data:{session}}=await sb.auth.getSession();
@@ -15356,7 +15447,7 @@ function renderPortal(v){
 }
 
 /* ===================== START ===================== */
-boot();
+handleResetReturn().then(r=>{ if(!r) boot(); });
 
 /* ===================== PWA: installable app ===================== */
 if('serviceWorker' in navigator){
