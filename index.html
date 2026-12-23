@@ -862,7 +862,7 @@ let REAL_ME=null;   // the director's own identity while viewing
 const VIEW_ROLES=['secretary','professional','parent','institution'];
 const VIEW_ROLE_LABEL={secretary:'office staff',professional:'professional',parent:'parent',institution:'school'};
 const VIEW_ONLY_MSG="View only: nothing is saved while you're viewing someone else's portal.";
-const VIEW_READ_RPCS=['mnd_session_edit_open','mnd_can_log_session','mnd_prof_qualifies','mnd_program_metrics'];
+const VIEW_READ_RPCS=['mnd_session_edit_open','mnd_can_log_session','mnd_prof_qualifies','mnd_program_metrics','mnd_payment_instructions'];
 const _sbFrom=sb.from.bind(sb), _sbRpc=sb.rpc.bind(sb), _sbStorageFrom=sb.storage.from.bind(sb.storage);
 let _voToastAt=0;
 function viewOnlyNotice(){ const t=Date.now(); if(t-_voToastAt<2500) return; _voToastAt=t; try{ toast(VIEW_ONLY_MSG,true); }catch(e){} }
@@ -1150,6 +1150,7 @@ const NAV = {
     {k:'dashboard',label:'Dashboard',icon:'dash'},
     {k:'notifications',label:'Notifications',icon:'bell'},
     {k:'clients',label:'Children',icon:'child'},
+    {k:'week_board',label:'This week',icon:'schedule'},
     {k:'waitlist',label:'Waitlist',icon:'requests'},
     {k:'assessments_hub',label:'Assessments',icon:'plan'},
     {k:'professionals',label:'Professionals',icon:'prof'},
@@ -1164,6 +1165,7 @@ const NAV = {
     {k:'community',label:'Community',icon:'chat'},
     {k:'case_discussions',label:'Case discussions',icon:'chat'},
     {k:'support',label:'Support inbox',icon:'chat',directorOnly:true},
+    {k:'delete_requests',label:'Delete requests',icon:'set',directorOnly:true},
     {k:'access',label:'People & access',icon:'profile',directorOnly:true},
     {k:'data_safety',label:'Data & audit',icon:'set',directorOnly:true},
     {k:'settings',label:'Settings',icon:'set',directorOnly:true},
@@ -1184,6 +1186,7 @@ const NAV = {
   ],
   parent:[
     {k:'role_home',label:'Home',icon:'dashboard'},
+    {k:'notifications',label:'Notifications',icon:'bell'},
     {k:'parent_home',label:'My child',icon:'child'},
     {k:'parent_community',label:'Community',icon:'inst'},
     {k:'parent_billing',label:'Billing',icon:'fin'},
@@ -1271,7 +1274,7 @@ const MND_TUTORIAL={
     cards:[
       {h:'Welcome',b:'You help keep Mindora running day to day. Here\u2019s a quick tour of what you can do.'},
       {h:'The records',b:'You can work with <b>Children</b>, <b>Professionals</b> and <b>Institutions</b>, and help manage <b>Assignments</b>.'},
-      {h:'Keeping things moving',b:'Use <b>Support</b> to handle incoming questions, and the tabs the Director has enabled for you. Welcome aboard. \u{1F49C}'},
+      {h:'Keeping things moving',b:'Use <b>Waitlist</b> for new families, <b>This week</b> to see every planned session, and <b>Notifications</b> to reach families or the team. If something should be deleted, you can ask the Director from its Delete button. Welcome aboard. \u{1F49C}'},
     ]
   }
 };
@@ -1599,7 +1602,8 @@ async function boot(){
   if(error||!prof){ toast('Could not load your profile.',true); return; }
   ME={id:session.user.id,
       name:prof.display_name||prof.full_name||deriveName(session.user.email),
-      email:session.user.email, role:prof.role, routineOnly:!!prof.routine_only};
+      email:session.user.email, role:prof.role, routineOnly:!!prof.routine_only,
+      nameMissing:!((prof.display_name||prof.full_name||'').trim()) || looksLikeEmail(prof.display_name||prof.full_name)};
   // If not staff, try to link a professional record created for this email
   if(!['director','secretary'].includes(ME.role)){
     await sb.rpc('claim_professional_profile');
@@ -1837,6 +1841,7 @@ async function updateBadges(){
     if(isDirector()){
       const {count:sup}=await sb.from('support_messages').select('*',{count:'exact',head:true}).eq('status','open');
       setBadge('support',sup||0);
+      setBadge('delete_requests',await pendingDeleteRequestCount());
     }
   } else if(ME.role==='professional'){
     const {count}=await sb.from('assignments').select('*',{count:'exact',head:true}).eq('status','pending');
@@ -1855,7 +1860,7 @@ $('#topBellBtn').addEventListener('click',()=>{ closeSide(); go('notifications')
 function closeSide(){ $('#side').classList.remove('open'); $('#scrim').classList.remove('show'); }
 $('#scrim').addEventListener('click',closeSide);
 
-const TITLES={dashboard:'Dashboard',clients:'Children',professionals:'Professionals',institutions:'Institutions',assignments:'Assignments',finances:'Finances',reports:'Reports',community:'Community',access:'People & access',settings:'Settings',portal:'Welcome',pro_requests:'Requests',pro_children:'My children',pro_child:'Child',parent_home:'My child',parent_child:'Progress',parent_community:'Community',parent_billing:'Billing',inst_home:'My institution',inst_community:'Community',institution_detail:'Institution',programs:'Programs',team:'Team profiles',my_profile:'My profile',my_engagement:'My details',person_profile:'Profile',child_plan:'Service plan & progress',child_review:'Director review',child_schedule:'Monthly schedule',child_chat:'Care team chat',staff_child:'Child',pro_program:'Program & CPD',pro_community:'Community',role_home:'Home',support:'Support',case_discussions:'Case discussions',discussion_view:'Discussion',child_reports:'Reports',report_edit:'Edit report',pro_reports:'Report tasks',child_goals:'Goals',notifications:'Notifications',waitlist:'Waitlist',child_progress:'Progress graphs',pending:'Welcome',parent_activities:'Home activities',child_assessments:'Assessments',assessment:'Assessment',assess_protocol:'Protocol',assessment_report:'Assessment report',data_safety:'Data & audit',program_eval:'Program evaluation',research:'Research extracts',program_eval_doc:'Evaluation',assessments_hub:'Assessments',my_assessments:'My assessments',standalone_assessment:'Assessment'};
+const TITLES={week_board:'This week',delete_requests:'Delete requests',dashboard:'Dashboard',clients:'Children',professionals:'Professionals',institutions:'Institutions',assignments:'Assignments',finances:'Finances',reports:'Reports',community:'Community',access:'People & access',settings:'Settings',portal:'Welcome',pro_requests:'Requests',pro_children:'My children',pro_child:'Child',parent_home:'My child',parent_child:'Progress',parent_community:'Community',parent_billing:'Billing',inst_home:'My institution',inst_community:'Community',institution_detail:'Institution',programs:'Programs',team:'Team profiles',my_profile:'My profile',my_engagement:'My details',person_profile:'Profile',child_plan:'Service plan & progress',child_review:'Director review',child_schedule:'Monthly schedule',child_chat:'Care team chat',staff_child:'Child',pro_program:'Program & CPD',pro_community:'Community',role_home:'Home',support:'Support',case_discussions:'Case discussions',discussion_view:'Discussion',child_reports:'Reports',report_edit:'Edit report',pro_reports:'Report tasks',child_goals:'Goals',notifications:'Notifications',waitlist:'Waitlist',child_progress:'Progress graphs',pending:'Welcome',parent_activities:'Home activities',child_assessments:'Assessments',assessment:'Assessment',assess_protocol:'Protocol',assessment_report:'Assessment report',data_safety:'Data & audit',program_eval:'Program evaluation',research:'Research extracts',program_eval_doc:'Evaluation',assessments_hub:'Assessments',my_assessments:'My assessments',standalone_assessment:'Assessment'};
 function homeView(){ return isStaff()?'dashboard':'role_home'; }
 function updateNavButtons(){
   const back=$('#topBackBtn'), home=$('#topHomeBtn');
@@ -1934,6 +1939,7 @@ function go(view){
    program_eval:renderProgramEval, research:renderResearch,
    program_eval_doc:(vv)=>renderEvalDoc(vv,SELECTED_EVAL),
    assessments_hub:renderAssessmentsHub, my_assessments:renderMyAssessments,
+   week_board:renderWeekBoard, delete_requests:renderDeleteRequests,
    standalone_assessment:(vv)=>renderAssessment(vv,SELECTED_ASSESSMENT)}[view]||(()=>{}))(v);
   // per-tab help cards: auto-show once per device, then "?" button. Small
   // delay lets the async render paint before we attach to #view.
@@ -1970,6 +1976,8 @@ async function renderDashboard(v){
     if(noSchedule.length) items.push({t:`${noSchedule.length} active child${noSchedule.length>1?'ren have':' has'} no schedule this month`,go:'clients',c:'var(--coral)'});
     if(noBand.length) items.push({t:`${noBand.length} active child${noBand.length>1?'ren need':' needs'} a band assigned`,go:'clients',c:'var(--violet)'});
     if((reqs||[]).length) items.push({t:`${reqs.length} report request${reqs.length>1?'s':''} pending`,go:'institutions',c:'var(--blue)'});
+    if(isDirector()){ const dr=await pendingDeleteRequestCount(); if(dr) items.push({t:`${dr} delete request${dr>1?'s':''} waiting for you`,go:'delete_requests',c:'var(--danger)'}); }
+    try{ const {count:todayN}=await sb.from('child_schedules').select('id',{count:'exact',head:true}).eq('scheduled_date',isoDate(new Date())); if(todayN) items.push({t:`${todayN} session${todayN>1?'s':''} planned today`,go:'week_board',c:'var(--teal)'}); }catch(e){}
     if(items.length){
       attnHtml=`<div class="section-head"><h3>Needs attention</h3></div>
       <div class="rows" id="attnRows">${items.map((it,i)=>`<div class="row-card attn-row" data-go="${it.go}" style="cursor:pointer;border-left:4px solid ${it.c}">
@@ -2013,8 +2021,11 @@ async function renderDashboard(v){
     <div class="searchbar" style="flex-wrap:wrap">
       <button class="btn btn-primary" style="width:auto" id="qaClient">+ Add a child</button>
       <button class="btn btn-ghost btn-sm" id="qaClients">View all children</button>
+      <button class="btn btn-ghost btn-sm" id="qaWeek">This week's sessions</button>
     </div>`;
   $('#qaClient').onclick=()=>openClientForm();
+  $('#qaWeek').onclick=()=>go('week_board');
+  paintNameBanner(v);
   $('#qaClients').onclick=()=>go('clients');
   wireBackupWarning();
   v.querySelectorAll('.attn-row').forEach(r=>r.onclick=()=>go(r.dataset.go));
@@ -2031,14 +2042,17 @@ async function renderClients(v){
   v.innerHTML=`
     <div class="section-head"><h3>Children</h3><button class="btn btn-primary btn-sm" id="addClient">+ Add a child</button></div>
     <div class="searchbar"><input id="clientSearch" placeholder="Search by name…"/></div>
+    <div id="clientFilters" style="display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 12px"></div>
     <div class="rows" id="clientRows"></div>`;
   $('#addClient').onclick=()=>openClientForm();
+  const cf=$('#clientFilters');
+  CLIENT_FILTERS.forEach(([k,lab])=>{ const n=CLIENTS.filter(c=>{const o=CLIENT_FILTER;CLIENT_FILTER=k;const r=clientMatchesFilter(c);CLIENT_FILTER=o;return r;}).length; const b=el(`<button class="btn btn-sm ${CLIENT_FILTER===k?'btn-primary':'btn-ghost'}" style="width:auto">${lab} (${n})</button>`); b.onclick=()=>{ CLIENT_FILTER=k; renderClients($('#view')); }; cf.appendChild(b); });
   $('#clientSearch').addEventListener('input',e=>paintClients(e.target.value));
   paintClients('');
 }
 function paintClients(q){
   const rows=$('#clientRows'); if(!rows)return;
-  const list=CLIENTS.filter(c=>!q||(c.full_name||'').toLowerCase().includes(q.toLowerCase()));
+  const list=CLIENTS.filter(c=>clientMatchesFilter(c)&&(!q||(c.full_name||'').toLowerCase().includes(q.toLowerCase())));
   if(!list.length){
     rows.innerHTML=`<div class="empty">
       ${EMPTY_ART.nest}
@@ -2879,7 +2893,7 @@ function paintAssigns(){
       ${a.status==='pending'?'<button class="btn btn-ghost btn-sm wd" style="align-self:flex-end">Withdraw</button>':''}
     </div>`);
     const wd=card.querySelector('.wd');
-    if(wd) wd.onclick=async()=>{ if(!confirm('Withdraw this pending assignment?'))return; const {error}=await sb.from('assignments').delete().eq('id',a.id); if(error){toast(error.message,true);return;} toast('Assignment withdrawn'); renderAssignments($('#view')); };
+    if(wd) wd.onclick=async()=>{ if(await askInsteadOfDelete('assignments',a.id,'Pending assignment ('+fmtDate(a.created_at)+')')) return; if(!confirm('Withdraw this pending assignment?'))return; const {error}=await sb.from('assignments').delete().eq('id',a.id); if(error){toast(error.message,true);return;} toast('Assignment withdrawn'); renderAssignments($('#view')); };
     rows.appendChild(card);
   });
 }
@@ -4908,6 +4922,8 @@ async function renderParentBilling(v){
   const {data,error}=await sb.from('invoices').select('*').order('invoice_date',{ascending:false});
   if(error){v.innerHTML=`<div class="empty"><h4>Couldn't load billing</h4><p>${escapeHtml(error.message)}</p></div>`;return;}
   const inv=data||[];
+  let paySteps=(COMPANY&&COMPANY.payment_instructions)||'';
+  if(!paySteps && inv.some(i=>i.status!=='paid')){ try{ const {data:ps}=await sb.rpc('mnd_payment_instructions'); if(typeof ps==='string') paySteps=ps; }catch(e){} }
   v.innerHTML=`<div class="welcome"><h1>Billing</h1><p>Your invoices and their status.</p></div><div class="rows" id="pInv"></div>`;
   const rows=$('#pInv');
   if(!inv.length){ rows.innerHTML=`<div class="empty"><h4>No invoices</h4><p>You have no invoices on record.</p></div>`; return; }
@@ -4919,6 +4935,7 @@ async function renderParentBilling(v){
         <div class="row-sub">${escapeHtml(i.invoice_no||'')}${i.due_date?' · due '+fmtDate(i.due_date):''}</div></div>
         <span class="pill ${i.status==='paid'?'active':(i.status==='part_paid'?'enquiry':'enquiry')}">${i.status==='paid'?'paid':(i.status==='part_paid'?'part paid':'due')}</span>
       </div>
+      ${i.status!=='paid'?`<details style="font-size:13.5px"><summary style="cursor:pointer;color:var(--accent-deep);font-weight:600">How to pay</summary><div style="margin-top:8px">${paymentStepsHtml(i,paySteps)}</div></details>`:''}
       ${hasPaid?`<button class="btn btn-ghost btn-sm rcptBtn" style="width:auto;align-self:flex-end">↓ Download receipt</button>`:''}
     </div>`);
     const rc=card.querySelector('.rcptBtn');
@@ -4937,6 +4954,7 @@ async function renderRoleHome(v){
     <div style="margin:-6px 0 14px"><button class="btn btn-ghost btn-sm" id="howtoBtn" style="width:auto">📖 How to use Mindora</button></div>
     <div id="engBanner"></div>
     <div class="dash-grid" id="dashGrid"></div>`;
+  paintNameBanner(v);
   { const hb=v.querySelector('#howtoBtn'); if(hb) hb.onclick=()=>showTutorial(true); }
 
   /* Professionals who have not yet submitted their details get a banner
@@ -5026,7 +5044,7 @@ async function renderSupport(v){
 async function renderCaseDiscussions(v){
   const {data:discs}=await sb.from('case_discussions').select('*').order('created_at',{ascending:false});
   const canCreate = isStaff() || ME.role==='professional';
-  v.innerHTML=`<div class="welcome"><h1>Case discussions</h1><p>Discuss and plan shared cases with other professionals. ${isStaff()?'As director you can see and join every discussion.':'Open discussions are visible to all professionals; closed ones only to chosen members. The director is always notified.'}</p></div>
+  v.innerHTML=`<div class="welcome"><h1>Case discussions</h1><p>Discuss and plan shared cases with other professionals. ${isDirector()?'As director you can see and join every discussion.':isStaff()?'As Mindora staff you can see and join every discussion.':'Open discussions are visible to all professionals; closed ones only to chosen members. The director is always notified.'}</p></div>
     ${canCreate?'<div class="section-head"><h3>Discussions</h3><button class="btn btn-primary btn-sm" id="newDisc" style="width:auto">+ New discussion</button></div>':'<div class="section-head"><h3>Discussions</h3></div>'}
     <div class="rows" id="discRows"></div>`;
   if(canCreate) $('#newDisc').onclick=()=>newDiscussionForm();
@@ -5315,7 +5333,7 @@ function communityForm(c){
   wireConsentDecl(m);
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   m.querySelector('#c_cancel').onclick=close;
-  if(edit){m.querySelector('#c_del').onclick=async()=>{if(!confirm('Delete this post?'))return;const {error}=await sb.from('community_content').delete().eq('id',c.id);if(error){toast(error.message,true);return;}toast('Deleted');close();renderCommunity($('#view'));};}
+  if(edit){m.querySelector('#c_del').onclick=async()=>{if(await askInsteadOfDelete('community_content',c.id,'Community post: '+(c.title||'untitled'))) return; if(!confirm('Delete this post?'))return;const {error}=await sb.from('community_content').delete().eq('id',c.id);if(error){toast(error.message,true);return;}toast('Deleted');close();renderCommunity($('#view'));};}
   m.querySelector('#c_save').onclick=async()=>{
     const title=m.querySelector('#c_title').value.trim();
     if(!title){toast('Add a title.',true);return;}
@@ -5600,7 +5618,7 @@ async function schoolReportView(r,inst,readOnly){
   if(staff){
     $('#srEdit').onclick=()=>schoolReportEditForm(r,inst);
     const sh=$('#srShare'); if(sh) sh.onclick=async()=>{ await sb.from('school_reports').update({status:'shared',shared_at:new Date().toISOString()}).eq('id',r.id); toast('Shared with school'); schoolReportView({...r,status:'shared'},inst); };
-    $('#srDel').onclick=async()=>{ if(!confirm('Delete this report?'))return; await sb.from('school_reports').delete().eq('id',r.id); toast('Deleted'); SELECTED_INST=inst; go('institution_detail'); };
+    $('#srDel').onclick=async()=>{ if(await askInsteadOfDelete('school_reports',r.id,'School report'+(inst&&inst.name?' for '+inst.name:'')+(r.period?' ('+r.period+')':''))) return; if(!confirm('Delete this report?'))return; await sb.from('school_reports').delete().eq('id',r.id); toast('Deleted'); SELECTED_INST=inst; go('institution_detail'); };
   }
 }
 function schoolReportEditForm(r,inst){
@@ -5835,7 +5853,7 @@ function modelBComponentForm(inst,comp){
   attachmentUploader('mb_att','mbComp','modelb', Array.isArray(comp.attachments)?comp.attachments:[]);
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   m.querySelector('#mb_cancel').onclick=close;
-  if(!isNew){ const db=m.querySelector('#mb_del'); if(db) db.onclick=async()=>{ if(!confirm('Reset this component to not started?'))return; await sb.from('modelb_components').delete().eq('id',comp.id); toast('Reset'); close(); renderModelBProgramme(inst); }; }
+  if(!isNew){ const db=m.querySelector('#mb_del'); if(db) db.onclick=async()=>{ if(await askInsteadOfDelete('modelb_components',comp.id,'Inclusion programme step'+(inst&&inst.name?' at '+inst.name:''))) return; if(!confirm('Reset this component to not started?'))return; await sb.from('modelb_components').delete().eq('id',comp.id); toast('Reset'); close(); renderModelBProgramme(inst); }; }
   m.querySelector('#mb_save').onclick=async()=>{
     const btn=m.querySelector('#mb_save');btn.disabled=true;btn.textContent='Saving…';
     const status=m.querySelector('#mb_status').value;
@@ -5983,6 +6001,9 @@ async function renderSettings(v){
    ${F('s_fb','Facebook',c.facebook)}
    ${F('s_ig','Instagram',c.instagram)}
    ${F('s_li','LinkedIn',c.linkedin)}
+   ${('payment_instructions' in c)?`<div class="section-head" style="margin-top:18px"><h3>How families pay</h3></div>
+   <p style="color:var(--muted);font-size:13px;margin:-4px 0 12px">Parents see this under "How to pay" on every unpaid invoice, with the invoice number as the reference. For example your mobile money number and name, and your bank account.</p>
+   <div class="form-row"><textarea id="s_pay" placeholder="e.g. Mobile money: 07xx xxx xxx (Mindora ICDS)&#10;Bank: …">${escapeHtml(c.payment_instructions||'')}</textarea></div>`:''}
    <div class="section-head" style="margin-top:18px"><h3>Session logging window</h3></div>
    <p style="color:var(--muted);font-size:13px;margin:-4px 0 12px">Encourages prompt logging. Sessions older than the window can't be logged until you open a 24-hour window for that professional. This improves timeliness — it doesn't verify a session happened.</p>
    <div class="form-row"><label style="display:flex;align-items:center;gap:9px;cursor:pointer"><input id="s_lockon" type="checkbox" ${(c.session_lock_enabled!==false)?'checked':''} style="width:auto"/> Enforce the logging window</label></div>
@@ -5998,6 +6019,7 @@ async function renderSettings(v){
       logo_url:$('#s_logo').value.trim()||null,facebook:$('#s_fb').value.trim()||null,instagram:$('#s_ig').value.trim()||null,linkedin:$('#s_li').value.trim()||null,
       session_lock_enabled:$('#s_lockon').checked,
       session_lock_days:Math.max(1,parseInt($('#s_lockdays').value,10)||7)};
+    if($('#s_pay')) payload.payment_instructions=$('#s_pay').value.trim()||null;
     const {error}=await sb.from('company_settings').update(payload).eq('id',1);
     if(error){toast(error.message,true);btn.disabled=false;btn.textContent='Save settings';return;}
     COMPANY=Object.assign(COMPANY||{},payload); toast('Settings saved'); btn.disabled=false; btn.textContent='Save settings';
@@ -6277,6 +6299,7 @@ function transferForm(pair){
       : a>0?`${lab(f)} goes down by <b>${money(a+fee)}</b>${fee?` (${money(a)} moved + ${money(fee)} charge)`:''} · ${lab(t)} goes up by <b>${money(a)}</b>.${fee?` The ${money(fee)} charge is recorded as an expense.`:' Total cash is unchanged.'}`:''; };
   ['#tr_from','#tr_to','#tr_amt','#tr_fee'].forEach(s=>{ const x=q(s); if(x){ x.addEventListener('input',prev); x.addEventListener('change',prev);} }); prev();
   if(edit) q('#tr_del').onclick=async()=>{
+    if(await askInsteadOfDelete('transactions',pair.map(x=>x.id),'Money transfer of '+money(pair[0]&&pair[0].amount))) return; 
     if(!confirm('Delete this transfer? Both sides are removed.')) return;
     const ids=pair.map(x=>x.id);
     const {error}=await sb.from('transactions').delete().in('id',ids);
@@ -6443,7 +6466,7 @@ function txnForm(t,preset){
   suggest(); calc();
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   $$('#t_cancel').onclick=close;
-  if(edit){ $$('#t_del').onclick=async()=>{ if(!confirm('Delete this transaction permanently?'))return; const {error}=await sb.from('transactions').delete().eq('id',t.id); if(error){toast(error.message,true);return;} toast('Transaction deleted'); close(); renderFinances($('#view')); }; }
+  if(edit){ $$('#t_del').onclick=async()=>{ if(await askInsteadOfDelete('transactions',t.id,'Cash book entry: '+money(t.amount)+' on '+fmtDate(t.txn_date||t.created_at))) return; if(!confirm('Delete this transaction permanently?'))return; const {error}=await sb.from('transactions').delete().eq('id',t.id); if(error){toast(error.message,true);return;} toast('Transaction deleted'); close(); renderFinances($('#view')); }; }
   $$('#t_save').onclick=async()=>{
     const amt=parseFloat($$('#t_amt').value);
     if(!amt||amt<=0){toast('Enter an amount.',true);return;}
@@ -6526,7 +6549,7 @@ function invoiceForm(i){
   });
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   m.querySelector('#i_cancel').onclick=close;
-  if(edit){ m.querySelector('#i_del').onclick=async()=>{ if(!confirm('Delete this invoice? Any payments recorded against it stay in the cash book.'))return; const {error}=await sb.from('invoices').delete().eq('id',i.id); if(error){toast(error.message,true);return;} toast('Invoice deleted'); close(); renderFinances($('#view')); }; }
+  if(edit){ m.querySelector('#i_del').onclick=async()=>{ if(await askInsteadOfDelete('invoices',i.id,'Invoice '+(i.invoice_no||'')+' ('+money(i.amount)+')')) return; if(!confirm('Delete this invoice? Any payments recorded against it stay in the cash book.'))return; const {error}=await sb.from('invoices').delete().eq('id',i.id); if(error){toast(error.message,true);return;} toast('Invoice deleted'); close(); renderFinances($('#view')); }; }
   m.querySelector('#i_save').onclick=async()=>{
     const amt=parseFloat(m.querySelector('#i_amt').value);
     if(!amt||amt<=0){toast('Enter an amount.',true);return;}
@@ -7035,7 +7058,7 @@ function billForm(bl){
   document.body.appendChild(m);
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   m.querySelector('#b_cancel').onclick=close;
-  if(edit){ m.querySelector('#b_del').onclick=async()=>{ if(!confirm('Delete this bill? Any payments recorded against it stay in the cash book.'))return; const {error}=await sb.from('bills').delete().eq('id',bl.id); if(error){toast(error.message,true);return;} toast('Bill deleted'); close(); renderFinances($('#view')); }; }
+  if(edit){ m.querySelector('#b_del').onclick=async()=>{ if(await askInsteadOfDelete('bills',bl.id,'Bill: '+(bl.description||bl.supplier||'')+' ('+money(bl.amount)+')')) return; if(!confirm('Delete this bill? Any payments recorded against it stay in the cash book.'))return; const {error}=await sb.from('bills').delete().eq('id',bl.id); if(error){toast(error.message,true);return;} toast('Bill deleted'); close(); renderFinances($('#view')); }; }
   m.querySelector('#b_save').onclick=async()=>{
     const amt=parseFloat(m.querySelector('#b_amt').value);
     if(!amt||amt<=0){toast('Enter an amount.',true);return;}
@@ -8024,7 +8047,7 @@ function scheduleDayForm(c, iso, existing){
   document.body.appendChild(m);
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   m.querySelector('#sd_cancel').onclick=close;
-  m.querySelectorAll('.sd-del').forEach(b=>b.onclick=async()=>{ if(!confirm('Remove this session?'))return; await sb.from('child_schedules').delete().eq('id',b.dataset.id); toast('Removed'); close(); renderChildSchedule($('#view'),c); });
+  m.querySelectorAll('.sd-del').forEach(b=>b.onclick=async()=>{ if(await askInsteadOfDelete('child_schedules',b.dataset.id,'Planned session for '+c.full_name+' on '+pretty)) return; if(!confirm('Remove this session?'))return; await sb.from('child_schedules').delete().eq('id',b.dataset.id); toast('Removed'); close(); renderChildSchedule($('#view'),c); });
   m.querySelector('#sd_save').onclick=async()=>{
     const time=m.querySelector('#sd_time').value.trim();
     const act=m.querySelector('#sd_act').value.trim();
@@ -8155,7 +8178,7 @@ function goalForm(c,g){
   document.body.appendChild(m);
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   m.querySelector('#g_cancel').onclick=close;
-  if(edit) m.querySelector('#g_del').onclick=async()=>{ if(!confirm('Delete this goal?'))return; await sb.from('goals').delete().eq('id',g.id); toast('Goal deleted'); close(); renderChildGoals($('#view'),c); };
+  if(edit) m.querySelector('#g_del').onclick=async()=>{ if(await askInsteadOfDelete('goals',g.id,'Goal for '+c.full_name+(g.title?': '+g.title:''))) return; if(!confirm('Delete this goal?'))return; await sb.from('goals').delete().eq('id',g.id); toast('Goal deleted'); close(); renderChildGoals($('#view'),c); };
   m.querySelector('#g_save').onclick=async()=>{
     const goal=m.querySelector('#g_goal').value.trim();
     if(!goal){toast('Enter the goal.',true);return;}
@@ -8339,7 +8362,7 @@ async function renderReportEdit(v,r){
     const pdf=$('#repPdf'); if(pdf) pdf.onclick=()=>printChildReport(r,c,secs||[]);
     const meta=$('#repMeta'); if(meta) meta.onclick=()=>reportMetaForm(r);
     const fin=$('#repFinal'); if(fin) fin.onclick=async()=>{ await sb.from('child_reports').update({status:'final',finalized_at:new Date().toISOString()}).eq('id',r.id); toast('Report marked final'); renderReportEdit($('#view'),{...r,status:'final'}); };
-    const del=$('#repDel'); if(del) del.onclick=async()=>{ if(!confirm('Delete this whole report?'))return; await sb.from('child_reports').delete().eq('id',r.id); toast('Report deleted'); SELECTED_CHILD=c; go('child_reports'); };
+    const del=$('#repDel'); if(del) del.onclick=async()=>{ if(await askInsteadOfDelete('child_reports',r.id,'Report for '+((c&&c.full_name)||'a child')+(r.title?': '+r.title:''))) return; if(!confirm('Delete this whole report?'))return; await sb.from('child_reports').delete().eq('id',r.id); toast('Report deleted'); SELECTED_CHILD=c; go('child_reports'); };
   }
 }
 // Staff edits shared background + overall recommendations
@@ -8533,7 +8556,9 @@ async function renderNotifications(v){
     <div class="welcome"><h1>Notifications</h1><p>Reminders, updates and messages for you.${unread?` <b>${unread} unread</b>.`:''}</p></div>
     ${isStaff()?`<div class="section-head"><h3>Your notifications</h3><button class="btn btn-primary btn-sm" id="composeNotif" style="width:auto">+ Send a notification</button></div>`:'<div class="section-head"><h3>Recent</h3>'+(unread?'<button class="btn btn-ghost btn-sm" id="markAllRead" style="width:auto">Mark all read</button>':'')+'</div>'}
     ${isStaff()&&unread?'<div style="margin:-6px 0 10px"><button class="btn btn-ghost btn-sm" id="markAllRead" style="width:auto">Mark all read</button></div>':''}
+    <div id="emailAlertHost"></div>
     <div class="rows" id="notifRows"></div>`;
+  paintEmailAlertToggle($('#emailAlertHost'));
   if(isStaff()){ const cb=$('#composeNotif'); if(cb) cb.onclick=()=>notifComposeForm(); }
   const mar=$('#markAllRead');
   if(mar) mar.onclick=async()=>{ await sb.from('notifications').update({is_read:true}).eq('recipient_id',ME.id).eq('is_read',false); toast('All marked read'); renderNotifications($('#view')); updateBadges(); };
@@ -8645,8 +8670,10 @@ async function renderWaitlist(v){
         <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em">${s.label}</div></div>`).join('')}
     </div>
     <div class="section-head"><h3>Enquiries</h3><button class="btn btn-primary btn-sm" id="addWl" style="width:auto">+ New enquiry</button></div>
-    <div class="rows" id="wlRows"></div>`;
+    <div class="rows" id="wlRows"></div>
+    <div id="wlEarly"></div>`;
   $('#addWl').onclick=()=>waitlistForm(null);
+  paintEarlyChildren($('#wlEarly')).then(n=>{ if(n){ const p=v.querySelector('.welcome p'); if(p) p.insertAdjacentHTML('beforeend',` Plus ${n} child record${n>1?'s':''} not started yet (below).`); } });
   const rows=$('#wlRows');
   if(!list.length){ rows.innerHTML=`<div class="empty">${EMPTY_ART.plant}<h4>No enquiries yet</h4><p>Add a family who has reached out so you can follow them through to starting.</p><button class="btn btn-primary btn-sm" style="width:auto" onclick="waitlistForm(null)">+ New enquiry</button></div>`; return; }
   list.forEach(w=>{
@@ -8686,7 +8713,7 @@ function waitlistForm(w){
   document.body.appendChild(m);
   const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
   m.querySelector('#w_cancel').onclick=close;
-  if(edit) m.querySelector('#w_del').onclick=async()=>{ if(!confirm('Delete this enquiry?'))return; await sb.from('waitlist').delete().eq('id',w.id); toast('Deleted'); close(); renderWaitlist($('#view')); };
+  if(edit) m.querySelector('#w_del').onclick=async()=>{ if(await askInsteadOfDelete('waitlist',w.id,'Waitlist enquiry: '+(w.child_name||''))) return; if(!confirm('Delete this enquiry?'))return; await sb.from('waitlist').delete().eq('id',w.id); toast('Deleted'); close(); renderWaitlist($('#view')); };
   m.querySelector('#w_save').onclick=async()=>{
     const child=m.querySelector('#w_child').value.trim();
     if(!child){toast('Enter the child name.',true);return;}
@@ -9004,8 +9031,9 @@ async function renderTeam(v){
   if(!people.length){ g.innerHTML='<div class="empty">'+EMPTY_ART.people+'<h4>No team to show yet</h4><p>'+(scoped?'Once a professional is assigned, they will appear here.':'Team members can complete their profile to appear here.')+'</p></div>'; return; }
   people.forEach(p=>{
     const card=el(`<div class="team-card">
-      <div class="team-photo">${p.photo_url?`<img src="${escapeHtml(p.photo_url)}" alt=""/>`:`<span>${escapeHtml(initials(p.name))}</span>`}</div>
-      <div class="team-name">${escapeHtml(p.name||'Mindora team')}</div>
+      <div class="team-photo">${p.photo_url?`<img src="${escapeHtml(p.photo_url)}" alt=""/>`:`<span>${escapeHtml(initials(personName(p).name))}</span>`}</div>
+      <div class="team-name">${escapeHtml(personName(p).name)}</div>
+      ${(!scoped&&personName(p).missing)?'<div class="row-sub" style="font-size:11.5px">Full name not added yet</div>':''}
       <div class="team-role">${escapeHtml(p.discipline||roleLabel(p.role))}</div>
       ${p.headline?`<div class="team-headline">${escapeHtml(p.headline)}</div>`:''}
     </div>`);
@@ -9020,8 +9048,8 @@ async function renderPersonProfile(v,p){
   v.innerHTML=`
     <button class="btn btn-ghost btn-sm" id="backBtn" style="width:auto;margin-bottom:14px">← Back to team</button>
     <div class="profile-hero">
-      <div class="profile-photo">${p.photo_url?`<img src="${escapeHtml(p.photo_url)}" alt=""/>`:`<span>${escapeHtml(initials(p.name))}</span>`}</div>
-      <div><h1 style="font-family:'Fraunces';color:#fff;font-size:26px">${escapeHtml(p.name||'')}</h1>
+      <div class="profile-photo">${p.photo_url?`<img src="${escapeHtml(p.photo_url)}" alt=""/>`:`<span>${escapeHtml(initials(personName(p).name))}</span>`}</div>
+      <div><h1 style="font-family:'Fraunces';color:#fff;font-size:26px">${escapeHtml(personName(p).name)}</h1>
         <div style="color:rgba(255,255,255,.9);margin-top:4px">${escapeHtml(p.discipline||roleLabel(p.role))}</div>
         ${p.headline?`<div style="color:rgba(255,255,255,.85);margin-top:6px;font-size:14.5px">${escapeHtml(p.headline)}</div>`:''}</div>
     </div>
@@ -11844,12 +11872,12 @@ async function renderAssessmentsHub(v){
   v.innerHTML=`
     <div class="section-head"><h3>Assessments</h3><button class="btn btn-primary btn-sm" id="newSA">+ New assessment</button></div>
     <div class="row-sub" style="color:var(--muted);margin-bottom:12px">Assessments as a service — including for people who may not join the child program. Create one, assign it to a professional, and turn it into a child record if and when that's the right step.</div>
-    <div class="rows" id="saRows"></div>`;
+    <div class="rows" id="saRows"><div class="loading"><div class="spin"></div> Loading assessments…</div></div>`;
   $('#newSA').onclick=()=>standaloneAssessmentForm(()=>renderAssessmentsHub($('#view')));
   const rows=$('#saRows');
   if(error){ rows.innerHTML=`<div class="empty"><h4>Couldn't load</h4><p>${escapeHtml(error.message)}</p></div>`; return; }
   if(!list||!list.length){ rows.innerHTML='<div class="empty" style="padding:24px"><h4>No assessments yet</h4><p>Create one to begin.</p></div>'; return; }
-  // resolve assignee + child names
+  // resolve assignee + child names (the loading line stays until these arrive)
   const profIds=[...new Set(list.map(a=>a.assigned_to).filter(Boolean))];
   const cliIds=[...new Set(list.map(a=>a.client_id||a.linked_client_id).filter(Boolean))];
   let profName={}, cliName={};
@@ -11882,6 +11910,7 @@ async function renderAssessmentsHub(v){
     card.querySelector('.saAssign').onclick=()=>assignAssessmentModal(a,()=>renderAssessmentsHub($('#view')));
     const tc=card.querySelector('.saToChild'); if(tc) tc.onclick=()=>createChildFromAssessment(a);
     card.querySelector('.saDel').onclick=async()=>{
+      if(await askInsteadOfDelete('assessments',a.id,'Assessment: '+who+' ('+fmtDate(a.assessment_date||a.created_at)+')')) return; 
       if(!confirm('Delete this assessment and all its protocols, scores and report? This cannot be undone.')) return;
       const {error}=await sb.from('assessments').delete().eq('id',a.id);
       if(error){ toast(error.message,true); return; }
@@ -12047,6 +12076,7 @@ async function renderChildAssessments(v,c){
     if(db) db.onclick=async(e)=>{
       e.stopPropagation();
       const label=a.status==='signed'?'signed assessment':a.status==='complete'?'completed assessment':'draft assessment';
+      if(await askInsteadOfDelete('assessments',a.id,'Assessment for '+c.full_name+' ('+label+', '+fmtDate(a.assessment_date||a.created_at)+')')) return; 
       if(!confirm('Delete this '+label+'? This removes all its protocols, scores and report. This cannot be undone.')) return;
       const {error}=await sb.from('assessments').delete().eq('id',a.id);
       if(error){ toast(error.message,true); return; }
@@ -12151,6 +12181,7 @@ async function renderAssessment(v,a){
   $('#addScore').onclick=()=>asScoreForm(a,null,()=>renderAssessment($('#view'),a));
   $('#editEp').onclick=()=>asEditEpisode(a,()=>renderAssessment($('#view'),a));
   const de=$('#delEp'); if(de) de.onclick=async()=>{
+    if(await askInsteadOfDelete('assessments',a.id,'Assessment'+(c&&c.full_name?' for '+c.full_name:(a.subject_name?' for '+a.subject_name:''))+' ('+fmtDate(a.assessment_date||a.created_at)+')')) return; 
     if(!confirm('Delete this entire assessment, including all protocols, scores and the report?')) return;
     await sb.from('assessments').delete().eq('id',a.id);
     toast('Assessment deleted'); SELECTED_CHILD=c; go(backView);
@@ -12177,6 +12208,7 @@ async function renderAssessment(v,a){
       card.onclick=e=>{ if(e.target.closest('.pDel')) return; SELECTED_APROTO=p; SELECTED_ASSESSMENT=a; go('assess_protocol'); };
       card.querySelector('.pDel').onclick=async(e)=>{
         e.stopPropagation();
+        if(await askInsteadOfDelete('assessment_protocols',p.id,'Assessment protocol '+(p.protocol_code||''))) return; 
         if(!confirm('Remove this protocol and everything recorded in it?')) return;
         await sb.from('assessment_protocols').delete().eq('id',p.id);
         toast('Protocol removed'); renderAssessment($('#view'),a);
@@ -12354,6 +12386,7 @@ function asScoreForm(a, s, after){
   m.querySelector('#ss_cancel').onclick=close;
   const del=m.querySelector('#ss_del');
   if(del) del.onclick=async()=>{
+    if(await askInsteadOfDelete('standardized_scores',s.id,'Standardised score'+(s.test_name?': '+s.test_name:''))) return; 
     if(!confirm('Delete this result?')) return;
     await sb.from('standardized_scores').delete().eq('id',s.id);
     toast('Deleted'); close(); after&&after();
@@ -13988,6 +14021,7 @@ async function termForm(c, t, onSaved){
   if(edit){ q('#tf_del').onclick=async()=>{
     const {count}=await sb.from('prof_payables').select('id',{count:'exact',head:true}).eq('term_id',t.id);
     if(count){ toast('Pay has already been approved against this term, so it cannot be deleted. Change its dates instead.',true); return; }
+    if(await askInsteadOfDelete('child_terms',t.id,'School term: '+(t.label||''))) return; 
     if(!confirm('Delete '+t.label+'?')) return;
     const {error}=await sb.from('child_terms').delete().eq('id',t.id);
     if(error){ toast(error.message,true); return; }
@@ -15063,6 +15097,7 @@ async function renderDocs(container, ownerType, ownerId, ownerName){
     card.querySelector('.docOpen').onclick=()=>openDoc(d.storage_path);
     const del=card.querySelector('.docDel');
     if(del) del.onclick=async()=>{
+      if(await askInsteadOfDelete('person_documents',d.id,'Document: '+(d.title||d.doc_type||'file')+(ownerName?' ('+ownerName+')':''))) return; 
       if(!confirm('Delete this document permanently? The original paper should still exist.')) return;
       await sb.storage.from('documents').remove([d.storage_path]);
       await sb.from('person_documents').delete().eq('id',d.id);
@@ -15739,6 +15774,261 @@ function showInstallHint(){
   document.getElementById('installNo').onclick=()=>bar.remove();
 }
 window.addEventListener('appinstalled',()=>{ const h=document.getElementById('installHint'); if(h)h.remove(); });
+
+/* =====================================================================
+   DELETE REQUESTS — office staff can't delete; they ask the Director.
+   The Director approves (the record is deleted) or declines it on the
+   "Delete requests" page. Needs the delete_requests table from the
+   review-fixes Supabase script.
+   ===================================================================== */
+const DELETE_REQUEST_TABLES=['assessments','assessment_protocols','standardized_scores','assignments','community_content',
+  'school_reports','modelb_components','transactions','invoices','bills','child_schedules','goals','child_reports',
+  'waitlist','child_terms','person_documents'];
+const mustAskToDelete=()=>ME.role==='secretary';
+// Returns true when the caller should stop because office staff were asked to send a request instead.
+async function askInsteadOfDelete(table, ids, label){
+  if(!mustAskToDelete()) return false;
+  const idList=(Array.isArray(ids)?ids:[ids]).filter(x=>x!=null&&x!=='').map(String);
+  const m=el(`<div class="modal-bg show" style="z-index:10000"><div class="modal">
+    <h3>Ask the Director to delete this</h3>
+    <div class="sub">Office staff can't delete records. The Director sees your request and decides.</div>
+    <div class="row-card" style="cursor:default;margin-bottom:12px"><div class="row-main"><div class="row-name" style="white-space:normal">${escapeHtml(label||'This record')}</div></div></div>
+    <div class="form-row"><label>Why should it be deleted? *</label><textarea id="dr_reason" placeholder="e.g. Entered twice by mistake"></textarea></div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="dr_cancel">Cancel</button><button class="btn btn-primary" id="dr_send">Send request</button></div>
+  </div></div>`);
+  document.body.appendChild(m);
+  const close=()=>m.remove(); m.addEventListener('click',e=>{if(e.target===m)close();});
+  m.querySelector('#dr_cancel').onclick=close;
+  m.querySelector('#dr_send').onclick=async()=>{
+    const reason=m.querySelector('#dr_reason').value.trim();
+    if(!reason){ toast('Say briefly why it should be deleted.',true); return; }
+    if(!idList.length){ toast('This record has no id yet, so it cannot be requested.',true); return; }
+    const btn=m.querySelector('#dr_send'); btn.disabled=true; btn.textContent='Sending…';
+    const {error}=await sb.from('delete_requests').insert({table_name:table, record_ids:idList, label:label||null, reason, requested_by:ME.id});
+    if(error){
+      btn.disabled=false; btn.textContent='Send request';
+      toast(/delete_requests/.test(error.message||'')?'Delete requests are not switched on yet. The Director needs to run the latest update script.':error.message,true);
+      return;
+    }
+    toast('Request sent to the Director'); close();
+  };
+  return true;
+}
+
+async function renderDeleteRequests(v){
+  if(!isDirector()){ go(homeView()); return; }
+  const {data,error}=await sb.from('delete_requests').select('*').order('created_at',{ascending:false}).limit(100);
+  v.innerHTML=`<div class="welcome"><h1>Delete requests</h1><p>Office staff can't delete records. When they think something should go, they ask here and you decide.</p></div>
+    <div class="rows" id="drRows"></div>`;
+  const rows=$('#drRows');
+  if(error){ rows.innerHTML=`<div class="empty"><h4>Not switched on yet</h4><p>Run the latest Supabase update script to turn on delete requests.</p></div>`; return; }
+  const list=data||[];
+  if(!list.length){ rows.innerHTML=`<div class="empty">${EMPTY_ART.heart}<h4>No requests</h4><p>Nothing is waiting for you.</p></div>`; return; }
+  const who={};
+  const pids=[...new Set(list.map(r=>r.requested_by).filter(Boolean))];
+  if(pids.length){ const {data:ps}=await sb.from('profiles').select('id,full_name,display_name,email').in('id',pids); (ps||[]).forEach(p=>who[p.id]=(p.display_name||p.full_name||'').trim()||deriveName(p.email)); }
+  const pending=list.filter(r=>r.status==='pending'), done=list.filter(r=>r.status!=='pending');
+  const paint=(r)=>{
+    const st=r.status==='pending'?'<span class="pill enquiry">Waiting</span>':r.status==='approved'?'<span class="pill exited">Deleted</span>':'<span class="pill active">Kept</span>';
+    const card=el(`<div class="row-card" style="cursor:default;flex-direction:column;align-items:stretch;gap:6px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div class="row-name" style="flex:1;min-width:160px;white-space:normal">${escapeHtml(r.label||r.table_name)}</div>${st}</div>
+      <div class="row-sub" style="white-space:normal">Asked by ${escapeHtml(who[r.requested_by]||'office staff')} · ${fmtDate(r.created_at)}${r.reason?' · “'+escapeHtml(r.reason)+'”':''}</div>
+      ${r.status==='pending'?`<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm drKeep" style="width:auto">Keep it</button><button class="btn btn-ghost btn-sm drOk" style="width:auto;color:var(--danger)">Delete it</button></div>`:''}
+    </div>`);
+    const decide=async(status)=>{
+      const {error:ue}=await sb.from('delete_requests').update({status, decided_by:ME.id, decided_at:new Date().toISOString()}).eq('id',r.id).eq('status','pending');
+      if(ue){ toast(ue.message,true); return false; }
+      try{ await sb.rpc('notify',{p_recipient:r.requested_by,p_kind:'update',
+        p_title:status==='approved'?'Your delete request was approved':'Your delete request was declined',
+        p_body:r.label||null,p_link_view:null}); }catch(e){}
+      return true;
+    };
+    const ok=card.querySelector('.drOk');
+    if(ok) ok.onclick=async()=>{
+      if(!DELETE_REQUEST_TABLES.includes(r.table_name)){ toast('This kind of record cannot be deleted from here.',true); return; }
+      if(!confirm('Delete "'+(r.label||'this record')+'" permanently? This cannot be undone.')) return;
+      ok.disabled=true;
+      if(r.table_name==='person_documents'){
+        const {data:docs}=await sb.from('person_documents').select('id,storage_path').in('id',r.record_ids);
+        const paths=(docs||[]).map(d=>d.storage_path).filter(Boolean);
+        if(paths.length) await sb.storage.from('documents').remove(paths);
+      }
+      const {error:de}=await sb.from(r.table_name).delete().in('id',r.record_ids);
+      if(de){ toast(de.message,true); ok.disabled=false; return; }
+      if(await decide('approved')){ toast('Deleted'); renderDeleteRequests($('#view')); updateBadges(); }
+    };
+    const keep=card.querySelector('.drKeep');
+    if(keep) keep.onclick=async()=>{ if(await decide('declined')){ toast('Kept, and the request is closed'); renderDeleteRequests($('#view')); updateBadges(); } };
+    return card;
+  };
+  if(pending.length){ rows.appendChild(el(`<div class="section-head"><h3>Waiting for you</h3></div>`)); pending.forEach(r=>rows.appendChild(paint(r))); }
+  if(done.length){ rows.appendChild(el(`<div class="section-head" style="margin-top:14px"><h3>Decided</h3></div>`)); done.forEach(r=>rows.appendChild(paint(r))); }
+}
+async function pendingDeleteRequestCount(){
+  try{ const {count,error}=await sb.from('delete_requests').select('id',{count:'exact',head:true}).eq('status','pending'); return error?0:(count||0); }catch(e){ return 0; }
+}
+
+/* =====================================================================
+   THIS WEEK — every child's planned sessions in one place (staff)
+   ===================================================================== */
+let WEEK_OFFSET=0;
+function mondayOf(d){ const x=new Date(d.getFullYear(),d.getMonth(),d.getDate()); const dow=(x.getDay()+6)%7; x.setDate(x.getDate()-dow); return x; }
+async function renderWeekBoard(v){
+  if(!isStaff()){ go(homeView()); return; }
+  const mon=mondayOf(new Date()); mon.setDate(mon.getDate()+WEEK_OFFSET*7);
+  const days=[...Array(7)].map((_,i)=>{ const d=new Date(mon); d.setDate(mon.getDate()+i); return d; });
+  const from=isoDate(days[0]), to=isoDate(days[6]), tISO=isoDate(new Date());
+  v.innerHTML=`<div class="welcome"><h1>This week</h1><p>Every child's planned sessions, day by day. Tap a session to open that child's schedule.</p></div>
+    <div class="searchbar" style="flex-wrap:wrap;align-items:center;gap:8px">
+      <button class="btn btn-ghost btn-sm" id="wkPrev" style="width:auto">← Previous</button>
+      <div class="row-name" style="flex:1;text-align:center;min-width:160px">${fmtDate(from)} – ${fmtDate(to)}</div>
+      ${WEEK_OFFSET?'<button class="btn btn-ghost btn-sm" id="wkNow" style="width:auto">This week</button>':''}
+      <button class="btn btn-ghost btn-sm" id="wkNext" style="width:auto">Next →</button>
+    </div>
+    <div id="wkDays"><div class="loading"><div class="spin"></div> Loading…</div></div>`;
+  $('#wkPrev').onclick=()=>{ WEEK_OFFSET--; renderWeekBoard($('#view')); };
+  $('#wkNext').onclick=()=>{ WEEK_OFFSET++; renderWeekBoard($('#view')); };
+  const now=$('#wkNow'); if(now) now.onclick=()=>{ WEEK_OFFSET=0; renderWeekBoard($('#view')); };
+  const {data:slots,error}=await sb.from('child_schedules').select('*').gte('scheduled_date',from).lte('scheduled_date',to).order('scheduled_date');
+  const box=$('#wkDays'); if(!box) return;
+  if(error){ box.innerHTML=`<div class="empty"><h4>Couldn't load the week</h4><p>${escapeHtml(error.message)}</p></div>`; return; }
+  const list=slots||[];
+  const cids=[...new Set(list.map(s=>s.client_id).filter(Boolean))];
+  const kids={}, pros={};
+  if(cids.length){
+    const [{data:cl},{data:asg}]=await Promise.all([
+      sb.from('clients').select('id,full_name,child_no,status').in('id',cids),
+      sb.from('assignments').select('client_id,professional_id,status').in('client_id',cids).eq('status','accepted')]);
+    (cl||[]).forEach(c=>kids[c.id]=c);
+    const pIds=[...new Set((asg||[]).map(a=>a.professional_id).filter(Boolean))];
+    let pName={};
+    if(pIds.length){ const {data:pf}=await sb.from('professionals').select('id,full_name').in('id',pIds); (pf||[]).forEach(p=>pName[p.id]=p.full_name); }
+    (asg||[]).forEach(a=>{ (pros[a.client_id]=pros[a.client_id]||[]).push(pName[a.professional_id]||'a professional'); });
+  }
+  const timeKey=t=>{ const m=String(t||'').match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i); if(!m) return 9999; let h=+m[1]; const mi=+(m[2]||0); const ap=(m[3]||'').toLowerCase(); if(ap==='pm'&&h<12)h+=12; if(ap==='am'&&h===12)h=0; return h*60+mi; };
+  box.innerHTML='';
+  days.forEach(d=>{
+    const iso=isoDate(d);
+    const day=list.filter(s=>s.scheduled_date===iso).sort((a,b)=>timeKey(a.time_text)-timeKey(b.time_text));
+    const head=d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'});
+    const sec=el(`<div style="margin-bottom:14px"><div class="section-head"><h3>${head}${iso===tISO?' <span class="pill active" style="vertical-align:middle">Today</span>':''}</h3><span class="row-sub">${day.length?day.length+' session'+(day.length>1?'s':''):'Nothing planned'}</span></div><div class="rows"></div></div>`);
+    const r=sec.querySelector('.rows');
+    day.forEach(s=>{
+      const c=kids[s.client_id]||{id:s.client_id,full_name:'A child'};
+      const card=el(`<div class="row-card">
+        <div class="row-ava" style="font-size:12px">${escapeHtml(s.time_text||'—')}</div>
+        <div class="row-main"><div class="row-name">${escapeHtml(c.full_name||'A child')} · ${escapeHtml(s.activity||'Session')}</div>
+        <div class="row-sub">${[s.location,(pros[s.client_id]||[]).join(', ')].filter(Boolean).map(escapeHtml).join(' · ')||'&nbsp;'}</div></div></div>`);
+      card.onclick=()=>{ SELECTED_CHILD=c; go('child_schedule'); };
+      r.appendChild(card);
+    });
+    box.appendChild(sec);
+  });
+}
+
+/* =====================================================================
+   PEOPLE'S NAMES — never show an email address where a name belongs
+   ===================================================================== */
+function personName(p){
+  const n=((p&&(p.name||p.display_name||p.full_name))||'').trim();
+  if(n && !looksLikeEmail(n)) return {name:n, missing:false};
+  const src=n||(p&&p.email)||'';
+  return {name: src? deriveName(src) : 'Mindora team member', missing:true};
+}
+
+/* =====================================================================
+   EMAIL ALERTS — each person can turn email copies of their
+   notifications on or off. Sending is done by Supabase (see the
+   review-fixes script); the email never includes the notification text.
+   ===================================================================== */
+async function paintEmailAlertToggle(host){
+  if(!host || VIEW_AS) return;
+  const {data,error}=await sb.from('profiles').select('email_alerts').eq('id',ME.id).maybeSingle();
+  if(error || !data || data.email_alerts===undefined) return; // column not added yet
+  const on=data.email_alerts!==false;
+  const box=el(`<label class="row-card" style="cursor:pointer;gap:10px;align-items:center;margin-bottom:12px">
+    <input type="checkbox" id="emailAlertChk" ${on?'checked':''} style="width:auto;margin:0"/>
+    <div class="row-main"><div class="row-name">Email me when I get a notification</div>
+    <div class="row-sub" style="white-space:normal">The email only says there is something new in the portal. Details stay in the portal.</div></div></label>`);
+  host.appendChild(box);
+  box.querySelector('#emailAlertChk').onchange=async(e)=>{
+    const {error:ue}=await sb.rpc('mnd_set_my_prefs',{p_email_alerts:e.target.checked,p_full_name:null});
+    if(ue){ toast(ue.message,true); e.target.checked=!e.target.checked; return; }
+    toast(e.target.checked?'Email alerts on':'Email alerts off');
+  };
+}
+
+/* =====================================================================
+   PAYING AN INVOICE — shows the payment steps the Director wrote in
+   Settings, with the invoice number as the reference.
+   ===================================================================== */
+function paymentStepsHtml(inv, stepsText){
+  const steps=(stepsText||(COMPANY&&COMPANY.payment_instructions)||'').trim();
+  const ref=inv&&inv.invoice_no?`<div class="row-sub" style="margin-top:6px">Use <b>${escapeHtml(inv.invoice_no)}</b> as the payment reference.</div>`:'';
+  if(!steps) return `<div class="row-sub" style="white-space:normal">To pay, contact Mindora through <b>Support</b> and we will share the payment details.</div>${ref}`;
+  return `<div class="row-sub" style="white-space:pre-line">${escapeHtml(steps)}</div>${ref}`;
+}
+
+
+/* =====================================================================
+   NAME BANNER — anyone whose account has no name gets a one-line
+   prompt, so colleagues and families see a name instead of an email.
+   ===================================================================== */
+function paintNameBanner(v){
+  if(!ME.nameMissing || VIEW_AS || !v) return;
+  const b=el(`<div class="cons-box no" style="margin-bottom:16px" id="nameBanner">
+    <div class="cons-h"><span class="cons-dot"></span><strong>Add your name</strong></div>
+    <div class="cons-b">Right now colleagues and families see your email address where your name should be.
+      <div class="form-row" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><input id="nb_name" placeholder="Your full name" style="flex:1;min-width:180px"/>
+      <button class="btn btn-primary btn-sm" id="nb_save" style="width:auto">Save</button></div></div></div>`);
+  v.insertBefore(b, v.firstChild);
+  b.querySelector('#nb_save').onclick=async()=>{
+    const n=b.querySelector('#nb_name').value.trim();
+    if(n.length<2 || looksLikeEmail(n)){ toast('Type your name, not an email address.',true); return; }
+    const {error}=await sb.rpc('mnd_set_my_prefs',{p_email_alerts:null,p_full_name:n});
+    if(error){ toast(/mnd_set_my_prefs/.test(error.message||'')?'Saving names is not switched on yet. Ask the Director to run the latest update script.':error.message,true); return; }
+    ME.name=n; ME.nameMissing=false; b.remove(); toast('Name saved');
+    const wn=$('#whoName'); if(wn) wn.textContent=displayName(); const av=$('#avatar'); if(av) av.textContent=initials(displayName());
+  };
+}
+
+/* =====================================================================
+   ONE PLACE FOR NEW FAMILIES — the Waitlist also lists child records
+   that are still at an early stage (enquiry, intake, assessment).
+   ===================================================================== */
+const EARLY_CHILD_STATUSES=['enquiry','intake','assessment'];
+async function paintEarlyChildren(host){
+  if(!host) return 0;
+  const {data,error}=await sb.from('clients').select('id,full_name,child_no,status,parent_name,created_at').in('status',EARLY_CHILD_STATUSES).order('created_at',{ascending:false});
+  const {data:blank}=await sb.from('clients').select('id,full_name,child_no,status,parent_name,created_at').is('status',null);
+  const list=[...(error?[]:(data||[])),...(blank||[])];
+  if(!list.length){ host.innerHTML=''; return 0; }
+  host.innerHTML=`<div class="section-head" style="margin-top:16px"><h3>Children on file, not started yet</h3></div>
+    <p style="color:var(--muted);font-size:13px;margin:-4px 0 10px">These already have a child record. Open one and set its status to <b>active</b> when they start, or <b>exited</b> if they don't go ahead.</p>
+    <div class="rows" id="earlyRows"></div>`;
+  const rows=host.querySelector('#earlyRows');
+  list.forEach(c=>{
+    const st=c.status||'enquiry';
+    const card=el(`<div class="row-card"><div class="row-ava">${initials(c.full_name)}</div>
+      <div class="row-main"><div class="row-name">${escapeHtml(c.full_name)}</div>
+      <div class="row-sub">${[c.child_no,c.parent_name,'added '+fmtDate(c.created_at)].filter(Boolean).map(escapeHtml).join(' · ')}</div></div>
+      <span class="pill ${st}">${st.replace('_',' ')}</span></div>`);
+    card.onclick=()=>{ SELECTED_CHILD=c; go('staff_child'); };
+    rows.appendChild(card);
+  });
+  return list.length;
+}
+
+/* Children list: a status filter so active children aren't mixed with enquiries. */
+let CLIENT_FILTER='all';
+const CLIENT_FILTERS=[['all','All'],['active','Active'],['early','Not started'],['on_hold','On hold'],['exited','Exited']];
+function clientMatchesFilter(c){
+  const st=c.status||'enquiry';
+  if(CLIENT_FILTER==='all') return true;
+  if(CLIENT_FILTER==='early') return EARLY_CHILD_STATUSES.includes(st);
+  return st===CLIENT_FILTER;
+}
+
 </script>
 </body>
 </html>
